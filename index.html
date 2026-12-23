@@ -796,7 +796,7 @@ body.game-active .controls,body.game-active .puzzle-nav{width:100%;flex-shrink:0
   }
   async function computerMove(){
     if(mode!=='computer'||game.isGameOver()||game.turn()!=='b')return;
-    const moveTimes=[0,250,350,500,800,1200];
+    const moveTimes=[0,250,500,800,1500,2500];
     const moveTime=moveTimes[difficulty]||500;
     if(!stockfishReady){
       // Kick off initialization once, but make the current move immediately.
