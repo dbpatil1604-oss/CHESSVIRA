@@ -688,9 +688,9 @@ body.game-active .controls,body.game-active .puzzle-nav{width:100%;flex-shrink:0
       const ranked=orderedMoves(5);
       return ranked[Math.floor(Math.random()*ranked.length)];
     }
-    const depth=difficulty===3?1:(difficulty===4?2:3);
+    const depth=difficulty===3?1:2;
     let best=-Infinity,choices=[];
-    const candidates=orderedMoves(difficulty===5?12:10);
+    const candidates=orderedMoves(difficulty===5?8:7);
     for(const m of candidates){
       game.move(m.san);
       const value=searchScore(depth-1,-Infinity,Infinity,1);
@@ -700,85 +700,109 @@ body.game-active .controls,body.game-active .puzzle-nav{width:100%;flex-shrink:0
     }
     return choices[Math.floor(Math.random()*choices.length)]||moves[0];
   }
-  // Stockfish 19 Lite single-threaded WebAssembly engine. The worker keeps heavy
-  // analysis off the UI thread and does not require cross-origin isolation.
+  // Stockfish 19 Lite: serve the worker and WASM from the SAME origin as index.html.
+  // Required files beside index.html:
+  //   stockfish-19-lite-single.js
+  //   stockfish-19-lite-single.wasm
+  // This avoids cross-origin Blob workers, which commonly fail in Android WebView/content://.
   let stockfishWorker=null,stockfishReady=false,stockfishInitPromise=null,stockfishPending=null;
-  const STOCKFISH_BASES=['https://cdn.jsdelivr.net/npm/stockfish@19.0.2/bin/','https://unpkg.com/stockfish@19.0.2/bin/'];
-  function setEngineStatus(message,ok=false){const el=$('engineStatus');if(el){el.textContent='Chess engine: '+message;el.style.color=ok?'#9fe3b0':'#cbd5e1';}}
+  function setEngineStatus(message,ok=false){
+    const el=$('engineStatus');
+    if(el){el.textContent='Chess engine: '+message;el.style.color=ok?'#9fe3b0':'#cbd5e1';}
+  }
   async function initStockfish(){
     if(stockfishReady)return true;
     if(stockfishInitPromise)return stockfishInitPromise;
     stockfishInitPromise=(async()=>{
-      const bases=[
-        'https://cdn.jsdelivr.net/npm/stockfish@19.0.2/bin/',
-        'https://unpkg.com/stockfish@19.0.2/bin/'
-      ];
-      let lastError=null;
-      for(const base of bases){
-        let workerUrl=null;
-        try{
-          setEngineStatus('downloading Stockfish 19…');
-          // Fetch the worker script in the page first. This avoids importScripts()
-          // from a content:// page's opaque-origin Blob worker, which Android Chrome
-          // may reject. The matching WASM remains at the same CDN base.
-          const response=await fetch(base+'stockfish-19-lite-single.js',{cache:'force-cache'});
-          if(!response.ok)throw new Error('Engine script HTTP '+response.status);
-          const engineSource=await response.text();
-          if(!engineSource||engineSource.length<10000)throw new Error('Engine script response was incomplete');
-          const bootstrap='var Module={locateFile:function(path){return '+JSON.stringify(base)+'+path;},print:function(line){postMessage(line);},printErr:function(line){postMessage("info string "+line);}};\n';
-          const blob=new Blob([bootstrap,engineSource],{type:'application/javascript'});
-          workerUrl=URL.createObjectURL(blob);
-          const worker=new Worker(workerUrl);
-          stockfishWorker=worker;
-          const ready=await new Promise((resolve,reject)=>{
-            let settled=false;
-            const timer=setTimeout(()=>{if(!settled){settled=true;reject(new Error('Engine initialization timed out'));}},25000);
-            worker.onmessage=(event)=>{
-              const line=String(event.data||'');
-              if(line==='uciok')worker.postMessage('isready');
-              if(line==='readyok'&&!settled){settled=true;clearTimeout(timer);resolve(true);}
-              if(stockfishPending&&line.startsWith('bestmove ')){
-                const match=line.match(/^bestmove\s+(\S+)/);
-                const pending=stockfishPending;stockfishPending=null;
-                if(pending.timer)clearTimeout(pending.timer);
-                pending.resolve(match&&match[1]!=='(none)'?match[1]:null);
-              }
-            };
-            worker.onerror=(event)=>{if(!settled){settled=true;clearTimeout(timer);reject(new Error(event&&event.message?event.message:'Worker error'));}};
-            worker.postMessage('uci');
-          });
-          if(ready){stockfishReady=true;if(workerUrl)URL.revokeObjectURL(workerUrl);setEngineStatus('Stockfish 19 ready',true);return true;}
-        }catch(err){
-          lastError=err;
-          try{if(stockfishWorker)stockfishWorker.terminate();}catch(_e){}
-          stockfishWorker=null;stockfishReady=false;
-          if(workerUrl)URL.revokeObjectURL(workerUrl);
+      let timer=null;
+      try{
+        if(location.protocol==='content:' || location.protocol==='file:'){
+          throw new Error('open the GitHub Pages website to enable the engine');
         }
+        setEngineStatus('loading Stockfish 19 in background…');
+        const workerUrl=new URL('./stockfish-19-lite-single.js',location.href);
+        const worker=new Worker(workerUrl);
+        stockfishWorker=worker;
+        const ready=await new Promise((resolve,reject)=>{
+          let settled=false;
+          timer=setTimeout(()=>{
+            if(!settled){settled=true;reject(new Error('engine startup exceeded 12 seconds'));}
+          },12000);
+          worker.onmessage=(event)=>{
+            const line=String(event.data||'').trim();
+            if(line==='uciok')worker.postMessage('isready');
+            if(line==='readyok'&&!settled){settled=true;clearTimeout(timer);resolve(true);}
+            if(stockfishPending&&line.startsWith('bestmove ')){
+              const match=line.match(/^bestmove\s+(\S+)/);
+              const pending=stockfishPending;stockfishPending=null;
+              if(pending.timer)clearTimeout(pending.timer);
+              pending.resolve(match&&match[1]!=='(none)'?match[1]:null);
+            }
+          };
+          worker.onerror=(event)=>{
+            if(!settled){settled=true;clearTimeout(timer);reject(new Error(event&&event.message?event.message:'worker/WASM load failed'));}
+          };
+          worker.postMessage('uci');
+        });
+        if(ready){stockfishReady=true;setEngineStatus('Stockfish 19 ready',true);return true;}
+      }catch(err){
+        if(timer)clearTimeout(timer);
+        try{if(stockfishWorker)stockfishWorker.terminate();}catch(_e){}
+        stockfishWorker=null;stockfishReady=false;
+        setEngineStatus((err&&err.message?err.message:'could not load')+'; fast built-in AI is active.');
+        return false;
+      }finally{
+        stockfishInitPromise=null;
       }
-      stockfishInitPromise=null;
-      setEngineStatus('could not load ('+(lastError&&lastError.message?lastError.message:'network/CORS error')+'); using built-in fallback.');
       return false;
     })();
     return stockfishInitPromise;
   }
-  async function getStockfishMove(fen,depth){
-    if(!await initStockfish()||!stockfishWorker)return null;
+  // Never block a player's turn while the engine downloads or initializes.
+  async function getStockfishMove(fen,moveTime){
+    if(!stockfishReady||!stockfishWorker)return null;
     return new Promise(resolve=>{
-      if(stockfishPending){clearTimeout(stockfishPending.timer);stockfishPending.resolve(null);stockfishPending=null;}
-      const timer=setTimeout(()=>{if(stockfishPending){stockfishPending=null;resolve(null);}},12000);
-      stockfishPending={resolve,timer};
-      stockfishWorker.postMessage('position fen '+fen);
-      stockfishWorker.postMessage('go depth '+depth);
+      if(stockfishPending){
+        clearTimeout(stockfishPending.timer);
+        stockfishPending.resolve(null);
+        stockfishPending=null;
+      }
+      let settled=false;
+      const finish=value=>{
+        if(settled)return;
+        settled=true;
+        if(stockfishPending&&stockfishPending.resolve===finish){
+          clearTimeout(stockfishPending.timer);
+          stockfishPending=null;
+        }
+        resolve(value);
+      };
+      const timer=setTimeout(()=>{
+        try{stockfishWorker.postMessage('stop');}catch(_e){}
+        finish(null);
+      },moveTime+1200);
+      stockfishPending={resolve:finish,timer};
+      try{
+        stockfishWorker.postMessage('position fen '+fen);
+        stockfishWorker.postMessage('go movetime '+moveTime);
+      }catch(_e){finish(null);}
     });
   }
   async function computerMove(){
     if(mode!=='computer'||game.isGameOver()||game.turn()!=='b')return;
-    setEngineStatus('thinking…');
-    const depth=[0,2,4,7,10,12][difficulty]||7;
-    let uci=await getStockfishMove(game.fen(),depth);
+    const moveTimes=[0,250,350,500,800,1200];
+    const moveTime=moveTimes[difficulty]||500;
+    if(!stockfishReady){
+      // Kick off initialization once, but make the current move immediately.
+      initStockfish();
+      setEngineStatus('engine loading in background; fast AI is playing this turn.');
+    }else setEngineStatus('thinking…');
+    let uci=stockfishReady?await getStockfishMove(game.fen(),moveTime):null;
     let move=uci?findLegalUci(game,uci):null;
-    if(!move){setEngineStatus(stockfishReady?'engine move unavailable; using fallback.':'offline / unavailable; using built-in fallback.');move=chooseComputerMove();}
-    else setEngineStatus('Stockfish 19 ready',true);
+    if(!move){
+      if(stockfishReady)setEngineStatus('engine timed out; fast built-in AI is active.');
+      move=chooseComputerMove();
+    }else setEngineStatus('Stockfish 19 ready',true);
     if(!move||mode!=='computer'||game.isGameOver()||game.turn()!=='b')return;
     const made=game.move({from:move.from,to:move.to,promotion:move.promotion||'q'});
     if(!made)return;
@@ -915,7 +939,7 @@ body.game-active .controls,body.game-active .puzzle-nav{width:100%;flex-shrink:0
       }
     }else{$('restart').textContent='New Game';}
     show('game');render();
-    if(which==='computer'){setEngineStatus('loading Stockfish 19…');initStockfish();}
+    if(which==='computer'){setEngineStatus('loading Stockfish 19 in background…');initStockfish();}
   }
   function openLeaderboard(){
     const s=getStats(), puzzleProgress=readPuzzleProgress();
