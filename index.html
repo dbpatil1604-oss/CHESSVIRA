@@ -708,30 +708,21 @@ body.game-active .controls,body.game-active .puzzle-nav{width:100%;flex-shrink:0
     return choices[Math.floor(Math.random()*choices.length)]||moves[0];
   }
   // Stockfish 19 Lite single-threaded WASM engine.
-  // Load the official engine files from a CDN so the repository only needs index.html.
+  // The JS worker and its matching WASM file must sit beside index.html.
   let stockfishWorker=null,stockfishReady=false,stockfishInitPromise=null,stockfishPending=null;
   async function initStockfish(){
     if(stockfishReady)return true;
     if(stockfishInitPromise)return stockfishInitPromise;
     stockfishInitPromise=(async()=>{
-      let workerUrl=null;
       try{
         if(location.protocol==='content:' || location.protocol==='file:'){
           throw new Error('open the GitHub Pages website to enable the engine');
         }
-        // Both engine assets are stored in the same GitHub Pages folder as index.html.
         const assetBase=new URL('./',location.href).href;
         const scriptUrl=new URL('stockfish-19-lite-single.js',assetBase).href;
-        const wasmUrl=new URL('stockfish-19-lite-single.wasm',assetBase).href;
         setEngineStatus('loading Stockfish 19 from CHESSVIRA files…');
-        const response=await fetch(scriptUrl,{cache:'no-store'});
-        if(!response.ok)throw new Error('Local engine script HTTP '+response.status);
-        const engineSource=await response.text();
-        if(!engineSource||engineSource.length<10000)throw new Error('Local engine script is missing or incomplete');
-        const bootstrap='var Module={locateFile:function(path){return '+JSON.stringify(wasmUrl)+';},print:function(line){postMessage(line);},printErr:function(line){postMessage("info string "+line);}};\n';
-        const blob=new Blob([bootstrap,engineSource],{type:'application/javascript'});
-        workerUrl=URL.createObjectURL(blob);
-        const worker=new Worker(workerUrl);
+        // Use the real JS URL so Emscripten can resolve the WASM beside it.
+        const worker=new Worker(scriptUrl);
         stockfishWorker=worker;
         const ready=await new Promise((resolve,reject)=>{
           let settled=false;
@@ -756,14 +747,12 @@ body.game-active .controls,body.game-active .puzzle-nav{width:100%;flex-shrink:0
         });
         if(ready){
           stockfishReady=true;
-          if(workerUrl)URL.revokeObjectURL(workerUrl);
           setEngineStatus('Stockfish 19 ready — local files',true);
           return true;
         }
       }catch(lastError){
         try{if(stockfishWorker)stockfishWorker.terminate();}catch(_e){}
         stockfishWorker=null;stockfishReady=false;
-        if(workerUrl)URL.revokeObjectURL(workerUrl);
         stockfishInitPromise=null;
         setEngineStatus('could not load local Stockfish ('+(lastError&&lastError.message?lastError.message:'check engine files')+'); fast built-in AI is active.');
         return false;
