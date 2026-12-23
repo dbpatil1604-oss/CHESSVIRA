@@ -285,6 +285,13 @@ body.game-active .controls,body.game-active .puzzle-nav{width:100%;flex-shrink:0
 <script>
 (function(){
   const $=id=>document.getElementById(id);
+  // Central status helper used by the Stockfish loader and computer-move fallback.
+  function setEngineStatus(message,ready=false){
+    const el=$('engineStatus');
+    if(!el)return;
+    el.textContent='Chess engine: '+String(message||'');
+    el.style.color=ready?'#86efac':'#cbd5e1';
+  }
   const home=$('home'),gameScreen=$('gameScreen'),leaderScreen=$('leaderScreen'),plansScreen=$('plansScreen'),levelScreen=$('levelScreen');
   const boardEl=$('board'),statusEl=$('status');
   function applyAppearance(){
