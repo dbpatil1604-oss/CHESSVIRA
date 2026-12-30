@@ -1259,6 +1259,7 @@ img.cv-piece-imperial-silver.cv-piece-dark{
         <option value="1">Beginner</option><option value="2">Easy</option><option value="3" selected>Medium</option><option value="4">Hard</option><option value="5">Expert</option>
       </select>
     </div>
+    <div id="engineStatus" class="small hidden" role="status" aria-live="polite" style="margin:4px 0 7px;padding:7px 9px;border:1px solid #52627d;border-radius:8px;background:#14243a;color:#ffd58a">Stockfish 19 is loading…</div>
     <div id="puzzleTitle" class="puzzle-title hidden"></div>
     <section id="playerInfo" class="player-info" aria-label="Game players">
       <div class="player-card" id="opponentCard">
@@ -1403,8 +1404,14 @@ img.cv-piece-imperial-silver.cv-piece-dark{
 <script>
 (function(){
   const $=id=>document.getElementById(id);
-  // Engine diagnostics are intentionally kept off the player-facing screen.
-  function setEngineStatus(_message,_ready=false){ return; }
+  // Show the local chess-engine state to the player.
+  function setEngineStatus(message,ready=false){
+    const el=$('engineStatus');
+    if(!el)return;
+    el.textContent=message||'Stockfish 19 status unavailable';
+    el.dataset.ready=ready?'true':'false';
+    el.style.color=ready?'#9be7b0':'#ffd58a';
+  }
   const home=$('home'),gameScreen=$('gameScreen'),leaderScreen=$('leaderScreen'),plansScreen=$('plansScreen'),levelScreen=$('levelScreen');
   const boardEl=$('board'),statusEl=$('status');
   function planRank(){
@@ -2231,7 +2238,7 @@ function pieceArtMarkup(type,color,style){
     return stockfishInitPromise;
   }
 
-  // Never block a player's turn while the engine downloads or initializes.
+  // Wait for Stockfish before making the computer's first move.
   async function getStockfishMove(fen,moveTime){
     if(!stockfishReady||!stockfishWorker)return null;
     return new Promise(resolve=>{
@@ -2263,19 +2270,23 @@ function pieceArtMarkup(type,color,style){
   }
   async function computerMove(){
     if(mode!=='computer'||game.isGameOver()||game.turn()!=='b')return;
-    const moveTimes=[0,250,500,800,1500,2500];
-    const moveTime=moveTimes[difficulty]||500;
-    if(!stockfishReady){
-      // Kick off initialization once, but make the current move immediately.
-      initStockfish();
-      setEngineStatus('engine loading in background; fast AI is playing this turn.');
-    }else setEngineStatus('thinking…');
-    let uci=stockfishReady?await getStockfishMove(game.fen(),moveTime):null;
-    let move=uci?findLegalUci(game,uci):null;
+    const moveTimes=[0,300,600,1000,1600,2500];
+    const skillLevels=[0,0,4,8,14,20];
+    const moveTime=moveTimes[difficulty]||1000;
+    setEngineStatus('Loading Stockfish 19 — please wait…');
+    const ready=await initStockfish();
+    if(mode!=='computer'||game.isGameOver()||game.turn()!=='b')return;
+    let uci=null,move=null;
+    if(ready&&stockfishReady&&stockfishWorker){
+      setEngineStatus('Stockfish 19 thinking…');
+      try{stockfishWorker.postMessage('setoption name Skill Level value '+skillLevels[difficulty]);}catch(_e){}
+      uci=await getStockfishMove(game.fen(),moveTime);
+      if(uci)move=findLegalUci(game,uci);
+    }
     if(!move){
-      if(stockfishReady)setEngineStatus('engine timed out; fast built-in AI is active.');
+      setEngineStatus(ready?'Stockfish move unavailable; built-in AI fallback is active.':'Stockfish unavailable; built-in AI fallback is active.');
       move=chooseComputerMove();
-    }else setEngineStatus('Stockfish 19 ready',true);
+    }else setEngineStatus('Stockfish 19 active · '+$('difficulty').selectedOptions[0].text,true);
     if(!move||mode!=='computer'||game.isGameOver()||game.turn()!=='b')return;
     const made=game.move({from:move.from,to:move.to,promotion:move.promotion||'q'});
     if(!made)return;
@@ -2577,6 +2588,8 @@ function pieceArtMarkup(type,color,style){
     $('puzzleNav').classList.toggle('hidden',which!=='puzzle');
     $('difficultyRow').classList.toggle('hidden',which!=='computer');
     $('difficultyRow').style.display = which==='computer' ? '' : 'none';
+    $('engineStatus').classList.toggle('hidden',which!=='computer');
+    if(which==='computer')setEngineStatus('Preparing Stockfish 19…');
     $('hintMessage').textContent='';
     $('modeLabel').textContent=which==='computer'?'VS COMPUTER':which==='two'?'2 PLAYER':'CHESS PUZZLE';
     updatePlayerInfo();
@@ -2599,7 +2612,7 @@ function pieceArtMarkup(type,color,style){
     }else{$('restart').textContent='New Game';}
     show('game');render();
     playSound('intro');
-    if(which==='computer'){setEngineStatus('loading Stockfish 19 in background…');initStockfish();}
+    if(which==='computer'){setEngineStatus('Loading Stockfish 19…');initStockfish();}
   }
   const profileStorageKey='chessvira_local_profile_v1';
   function getLocalProfile(){
